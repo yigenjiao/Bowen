@@ -714,6 +714,55 @@ wind_check.py  →  面法线与顶点法线同向的比例
 最稳是**跳过 Blender**，Unity 装 glTFast / UnityGLTF 直接吃 `.glb`；必须过 Blender 就设
 `Forward = -Z Forward`、`Up = Y Up`、`Apply Scalings = FBX All`（顺便消掉 0.01 缩放）。
 
+### 13. AppLovin「base122 + LZMA 单容器」Cocos3 包（2026-11-17 果汁洪水实战，项目 I）
+
+**判据**（grep 原文，一眼认出来）：
+
+```
+window.__resInfo=[{"t":2,"p":""}]          ← 一条资源描述，t=2 表示 lzma
+window.__res={0:"<base122 字面量>"}        ← 3.6 MB 的纯数据 script，没有别的代码
+window.b_stringToBuffer                    ← base122 解码器，码表 [0,10,13,34,38,92]
+window.__KOD_LZMA_JS_DECODE__              ← LZMA 解码（dbuff）
+```
+
+**三层**：base122 → LZMA → **自定义容器**（不是 zip）：
+
+```
+loop { u16 pathLen; path(utf8); u32 dataLen; data }
+```
+
+最省事的解包方式：把 engine 那段 `var DCJ=(()=>{...})()` 和 `__res` 数据 script 一起丢进 Node `vm` 里跑，
+直接调 `window.b_stringToBuffer` + `window.__KOD_LZMA_JS_DECODE__`，不要自己实现 LZMA。
+本例 4.0 MB HTML → 477 个文件 / 13.4 MB，落盘就是一份完整 Cocos3 Web 构建（`assets/main/{import,native}`）。
+
+**离线解析 `import/*.json` 不划算**：那是 Cocos 编译后的 pack 格式（`[1,[uuid...],[key...],...]`），
+要重写反序列化。直接起 playable 本体（它自己会解码），用 Playwright dump 运行时对象。
+
+#### 13.1 Cocos3 运行时 dump 的四个坑（全都会「看起来能用但不对」）
+
+1. **类名被压缩**：`c.constructor.name` 是 `i / e / o / t`。按能力判断：
+   有 `.mesh` + `.sharedMaterials` → 渲染器；`.skeleton` → 骨骼；`.spriteFrame` → 精灵。
+2. **材质键不能只用 uuid**：大量材质共用同一 uuid（克隆实例），只按 uuid 会互相覆盖，
+   本例 76 个材质只剩 60 个，马路/阴影/地片全变白。用 `uuid|name` 当键。
+3. **网格缓存键必须带材质**：同一块 mesh 会被不同节点用不同材质复用（马路与石油地面共用一块面），
+   只按 meshUuid 缓存 → 后出现的节点继承第一个节点的材质。键写成 `meshUuid|skin|mats.join(',')`。
+4. **贴图真身在 `material._props[passIndex]`**，`pass.properties[name]` 只是 `{type, value, handleInfo}` 壳，
+   `value` 是 4 字符占位串。别照着 `pass.properties` 找贴图，会一个都找不到。
+
+#### 13.2 骨骼：路径是相对 prefab 的，且必须做包围盒守卫
+
+- `skeleton.joints` 在本引擎是**字符串路径**（`Root/Bip001/Bip001 Pelvis/...`），不是 Node 引用；
+  **同名骨骼会在多个实例里重复**（15 辆货车共用一串 Bone 名）。只按后缀匹配 → 全部指到第一个实例 → 顶点被拉飞。
+  正确做法：先用 `SMR 自身路径 + '/' + 相对路径` 精确定位，再退回后缀匹配。
+- `bindposes` 是 `Mat4.m00..m33`，本例按列主序还原（转置）才对，但**不同 build 的约定可能不同**，
+  所以一定要加守卫：烘完比较新旧包围盒对角线，膨胀/收缩超过 2.5× 就判定失败、**回退 bind pose**。
+  本例 51 个骨骼渲染器：36 个烘焙成功、15 辆货车被守卫拦下，回退后反而正确。
+
+#### 13.3 规模基线
+
+3.8 MB HTML → 1,984 节点 / 576 渲染器 / 61 mesh / 54 材质 / 43 贴图 / GLB 2.91 MB / 唯一面 50,351（实例 260,769）。
+SpriteRenderer 191 个（Canvas UI）不导。
+
 ## Cocos Creator 3.x 包补充流程
 
 部分 DataEye  playable 使用 Cocos Creator 3.8.5+，资源以 assetmap 形式打包（非 Luna 私有格式）。处理流程如下：
