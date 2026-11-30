@@ -763,6 +763,42 @@ loop { u16 pathLen; path(utf8); u32 dataLen; data }
 3.8 MB HTML → 1,984 节点 / 576 渲染器 / 61 mesh / 54 材质 / 43 贴图 / GLB 2.91 MB / 唯一面 50,351（实例 260,769）。
 SpriteRenderer 191 个（Canvas UI）不导。
 
+#### 12.13 Luna/Soyoo 第三个 build：类型表位置会变 + 空壳材质 + 渲染缓存（2026-11-30 万圣南瓜派实战）
+
+同一个 base122+brotli 包型，第三次实战又踩到三件新事：
+
+**1. `types` 表的锚点也会变。** 上一个 build 用
+`"UnityEngine.Transform","UnityEngine.MonoBehaviour"` 能定位，这个 build（217 项）那是
+`types:["UnityEngine.Shader","UnityEngine.Texture2D",...]`，锚点直接搜不到。改成搜
+`types:["UnityEngine.Shader"` 再括号配平最稳。本 build 的类型号：
+
+| 组件 | diy 泳圈(10-30) | 人体弹弓(11-06) | **万圣南瓜派(11-30)** |
+|---|---|---|---|
+| MeshFilter | 6 | 7 | **7** |
+| MeshRenderer | 5 | 9 | **9** |
+| SkinnedMeshRenderer | 72 | 33 | **33** |
+| SpriteRenderer | 76 | 85 | **85** |
+| ParticleSystemRenderer | 26 | 15 | **15** |
+| RectTransform | 11 | 21 | **21** |
+| CanvasRenderer | 17 | 30 | **30** |
+
+字段位置仍然没变。池长校验：`2738 − 356 = 2382` = `transform_ids.length`。
+
+**2. `MI_*` 材质实例可能是空壳。** `MI_Grass_b` 的 `textureParameters` 全 None —— 贴图挂在
+Unity 父材质上、没被序列化进来。表现是 **大片白色碎片**（草丛卡片）。判据：
+`any(len(e)>2 and e[2] for e in mat['data'][8])` 为 False，且网格名含 Grass → 跳过并计数，
+别让它污染画面。同类空壳 `MI_Planks` 有 mainColor，照常导。
+
+**3. 粒子「贴地 quad」在 3D 场景里就是白色碎片。** 15 个 PSR 里只有 2 个有真 renderer mesh，
+剩下 13 个用材质图拼的贴地片全部不导（`psr_quad_skipped`）。
+
+**4. 雾层**：本包是 `SM_fog`（材质 `T_fpg`）一块 78×78 暗色面片，不隔离开就是一片黑。
+隔离到顶层 `__Fog_已隔离(可隐藏)` +Y 2000，渲染页默认 `visible=false`。
+
+**5. 渲染脚手架必须给 GLB 加时间戳。** `loader.load('./scene_textured.glb?t=' + Date.now())`。
+`python -m http.server` 会返回 304，**改了 GLB 但截图一模一样**——这次为此白折腾两轮，
+以为导出没生效，其实是缓存。
+
 ## Cocos Creator 3.x 包补充流程
 
 部分 DataEye  playable 使用 Cocos Creator 3.8.5+，资源以 assetmap 形式打包（非 Luna 私有格式）。处理流程如下：
